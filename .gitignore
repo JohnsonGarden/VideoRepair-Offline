@@ -1,0 +1,8 @@
+/dist/
+/.build/
+/Engines/*
+!/Engines/README.md
+.DS_Store
+*.mp4
+*.mov
+*.mkv
