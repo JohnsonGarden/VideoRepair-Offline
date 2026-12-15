@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-@main struct Entry {
+@main @MainActor struct Entry {
     static func main() {
         if CommandLine.arguments.contains("--self-test") {
             do { try SelfTest.run(); print("SELF TEST PASS"); exit(0) }

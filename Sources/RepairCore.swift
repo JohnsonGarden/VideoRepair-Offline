@@ -69,13 +69,13 @@ final class RepairCore {
     func snapshot(_ src: URL, to dst: URL) throws {
         guard src.isFileURL, src.pathExtension.lowercased() == "mp4" else { throw RepairError(message: "仅支持本地 MP4") }
         var before = stat()
-        guard lstat(src.path, &before) == 0, (before.st_mode & S_IFMT) == S_IFREG,
+        guard lstat(src.path, &before) == 0, (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               before.st_size > 0, before.st_size <= maxBytes else { throw RepairError(message: "仅允许非空、非符号链接、1 GiB 以内的普通 MP4") }
         let fd = open(src.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw RepairError(message: "无法安全打开输入") }
         let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true); defer { try? input.close() }
         var opened = stat()
-        guard fstat(fd, &opened) == 0, (opened.st_mode & S_IFMT) == S_IFREG, opened.st_dev == before.st_dev, opened.st_ino == before.st_ino, opened.st_size == before.st_size else { throw RepairError(message: "输入已变化") }
+        guard fstat(fd, &opened) == 0, (opened.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), opened.st_dev == before.st_dev, opened.st_ino == before.st_ino, opened.st_size == before.st_size else { throw RepairError(message: "输入已变化") }
         let outfd = open(dst.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard outfd >= 0 else { throw RepairError(message: "无法创建私有副本") }
         let out = FileHandle(fileDescriptor: outfd, closeOnDealloc: true); defer { try? out.close() }
@@ -94,7 +94,7 @@ final class RepairCore {
     }
     func validate(_ candidate: URL, in dir: URL, original: Probe?) throws -> Probe {
         var s = stat()
-        guard lstat(candidate.path, &s) == 0, (s.st_mode & S_IFMT) == S_IFREG, s.st_size > 0 else { throw RepairError(message: "修复引擎未生成有效普通文件") }
+        guard lstat(candidate.path, &s) == 0, (s.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), s.st_size > 0 else { throw RepairError(message: "修复引擎未生成有效普通文件") }
         let p = try probe(candidate, in: dir)
         guard let duration = p.duration, duration.isFinite, duration > 0 else { throw RepairError(message: "输出时长异常") }
         if let original = original, original.audio && !p.audio { throw RepairError(message: "输出缺少原有音轨") }

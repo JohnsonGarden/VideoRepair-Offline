@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Check native architecture
         run: test "$(uname -m)" = arm64
+      - name: Verify parent and inherited sandbox deny loopback
+        run: bash scripts/test-sandbox.sh
       - name: Fetch pinned upstream sources (build time only)
         run: bash scripts/build-engines.sh fetch
       - name: Build offline-only engines
