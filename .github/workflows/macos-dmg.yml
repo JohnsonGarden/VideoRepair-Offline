@@ -1,0 +1,33 @@
+name: macOS ARM64 DMG
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check native architecture
+        run: test "$(uname -m)" = arm64
+      - name: Fetch pinned upstream sources (build time only)
+        run: bash scripts/build-engines.sh fetch
+      - name: Build offline-only engines
+        run: bash scripts/build-engines.sh build
+      - name: Compile, sign, test and package
+        run: bash scripts/package.sh
+      - name: Upload verified DMG and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: VideoRepairOffline-arm64
+          path: |
+            dist/VideoRepairOffline-arm64.dmg
+            dist/SHA256SUMS
+          if-no-files-found: error
