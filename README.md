@@ -4,7 +4,7 @@ Native SwiftUI MP4 repair for Apple Silicon macOS 13+. Development preview: neve
 
 ## Workflow
 
-Select a damaged MP4 (up to 1 GiB), optionally a healthy reference with matching camera/codec settings, and a local non-synced output directory. Automatic mode tries stream-copy remux, dropping corrupt packets, then reference-based Untrunc repair. The original is opened read-only and copied to a private job directory. Candidates must pass full audio/video decoding before exclusive export under a unique filename. Subtitle/data tracks and metadata may be omitted; decoded output may be incomplete. Missing media bytes cannot be recovered.
+Select a damaged MP4 (up to 1 GiB), optionally a healthy reference with matching camera/codec settings, and a local non-synced output directory. Automatic mode tries stream-copy remux, dropping corrupt packets, then reference-based Untrunc repair. The original is opened read-only and copied to a private job directory. Candidates must pass full audio/video decoding before exclusive export under a unique filename. Subtitle/data tracks and metadata may be omitted; decoded output may be incomplete. If Untrunc fails validation, a constrained fallback can reconstruct a single H.264 video track (complete four-byte length-prefixed NAL sequence, no interleaved audio, no B frames) with SPS/PPS and estimated frame rate from a matching reference. Original timestamps are not recoverable by this route. Missing media bytes cannot be recovered.
 
 ## Build and packaging
 

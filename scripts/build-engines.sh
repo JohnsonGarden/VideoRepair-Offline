@@ -38,7 +38,7 @@ cd .build/ffmpeg-build
     --disable-everything --disable-network --disable-protocols --enable-protocol=file,pipe \
     --disable-autodetect --disable-shared --enable-static --disable-doc --disable-debug \
     --enable-gpl --disable-videotoolbox --disable-audiotoolbox \
-    --enable-demuxer=mov --enable-muxer=mp4,null \
+    --enable-demuxer=mov,h264 --enable-muxer=mp4,null,h264 \
     --enable-decoder=h264,hevc,mpeg4,aac,ac3,eac3,alac,mp3,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,prores,mjpeg,opus,vp9,av1,wrapped_avframe \
     --enable-encoder=mpeg4,aac,wrapped_avframe,pcm_s16le \
     --enable-parser=h264,hevc,mpeg4video,aac,ac3,mpegaudio,opus,vp9,av1 \

@@ -67,6 +67,9 @@ enum SelfTest {
         let h264BrokenHash = try core.digest(h264Broken)
         let recovered = try core.repair(source: h264Broken, reference: h264, outputDir: out, strategy: .reference)
         try require(recovered.method == .reference, "H.264 positive reconstruction not exercised")
+        let recoveredInfo = try core.probe(recovered.output, in: dir)
+        try require(recoveredInfo.streams.first?.nb_frames == "20", "H.264 recovered frame count differs from fixture")
+        try require(abs((recoveredInfo.duration ?? 0) - 2.0) < 0.11, "H.264 recovered duration differs from fixture")
         let h264After = try core.digest(h264Broken)
         try require(h264After == h264BrokenHash, "H.264 damaged source changed")
         expectedOutputs += 1
@@ -76,6 +79,6 @@ enum SelfTest {
         try require(failed, "symlink accepted")
         let count = try fm.contentsOfDirectory(atPath: out.path).count
         try require(count == expectedOutputs, "unexpected outputs")
-        print("PASS: offline protocols, remux, full decode, SHA256, no clobber, missing-reference rejection, real untrunc, symlink rejection")
+        print("PASS: offline protocols, remux, full decode, SHA256, no clobber, missing-reference rejection, H.264 reconstruction (20 frames), safe Untrunc rejection, symlink rejection")
     }
 }

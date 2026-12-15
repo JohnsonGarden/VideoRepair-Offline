@@ -12,7 +12,7 @@ struct Tools {
 }
 struct RunResult { let code: Int32; let text: String }
 struct Probe: Decodable {
-    struct Stream: Decodable { let codec_type: String?; let codec_name: String?; let width: Int?; let height: Int? }
+    struct Stream: Decodable { let codec_type: String?; let codec_name: String?; let width: Int?; let height: Int?; let has_b_frames: Int?; let avg_frame_rate: String?; let nb_frames: String? }
     struct Format: Decodable { let duration: String? }
     let streams: [Stream]; let format: Format?
     var video: Bool { streams.contains { $0.codec_type == "video" && ($0.width ?? 0) > 0 && ($0.height ?? 0) > 0 } }
@@ -138,8 +138,19 @@ final class RepairCore {
                 if method == .reference {
                     guard let reference = reference else { throw RepairError(message: "缺少参考视频") }
                     try snapshot(reference, to: ref)
-                    _ = try validate(ref, in: dir, original: nil)
-                    r = try run(tools.untrunc, ["-n", "-dst", candidate.path, ref.path, broken.path], in: dir)
+                    let referenceInfo = try validate(ref, in: dir, original: nil)
+                    var result: RunResult
+                    do {
+                        result = try run(tools.untrunc, ["-n", "-dst", candidate.path, ref.path, broken.path], in: dir)
+                        guard result.code == 0 else { throw RepairError(message: "Untrunc 退出码 \(result.code)：\(result.text.suffix(1600))") }
+                        _ = try validate(candidate, in: dir, original: original)
+                    } catch {
+                        report("Untrunc 未通过验证：\(error.localizedDescription)")
+                        report("尝试受限的 H.264 单视频轨重建（不适用于交错音轨）")
+                        if fm.fileExists(atPath: candidate.path) { try fm.removeItem(at: candidate) }
+                        result = try H264Recovery.recover(core: self, broken: broken, reference: ref, referenceInfo: referenceInfo, original: original, candidate: candidate, dir: dir)
+                    }
+                    r = result
                 } else {
                     var args = ["-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe"]
                     if method == .rescue { args += ["-fflags", "+genpts+discardcorrupt"] }
