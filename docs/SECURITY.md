@@ -1,7 +1,7 @@
 # Security and acceptance gates
 
 - Runtime: only bundled executables, fixed arguments, no shell, no network entitlements; FFmpeg built without networking and with file/pipe only.
-- Build: explicit networked fetch of two exact upstream commits, separate local compilation, engine SHA256 manifest, system-library-only dependency gate; ad-hoc signatures, not notarization.
+- Build: remove upstream Untrunc crash-time shell/debugger spawning in a separate source copy; explicit networked fetch of two exact upstream commits, separate local compilation, engine SHA256 manifest, system-library-only dependency gate; ad-hoc signatures, not notarization.
 - File safety: read-only no-follow open, size and metadata verification, streamed SHA256 snapshot verification, private job directory, no-clobber atomic export.
 - CI: test-only parent and child using production entitlements against a loopback listener with positive control; synthetic MP4 remux, full decoding, unchanged original hash, two distinct exports, missing-reference failure, real moov-loss repair via Untrunc, symlink rejection, entitlement inspection and DMG verification.
 - A passing sandbox fixture is evidence of entitlement enforcement on the runner, not a proof of every executable's network behavior. Remaining gates before sensitive media: independent source/decoder review, dynamic observation of actual app and engines, Finder file-picker and export tests, real damaged MP4 corpus, 1 GiB pressure tests.

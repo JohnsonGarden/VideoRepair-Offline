@@ -16,7 +16,7 @@ bash scripts/build-engines.sh build
 bash scripts/package.sh
 ```
 
-The build pins upstream revisions, statically links FFmpeg into its CLI and Untrunc, disables networking and allows only file/pipe protocols. The app and helpers use App Sandbox without network entitlements. The packaging script verifies signatures and runs the bundled self-test before building the DMG. GitHub Actions publishes the DMG and SHA256 as a workflow artifact only if tests pass.
+The independent app is MIT-licensed; the included upstream engines retain their own licenses. The build removes Untrunc's crash-time Shell/GDB spawning with a small auditable patch, pins upstream revisions, statically links FFmpeg into its CLI and Untrunc, disables networking and allows only file/pipe protocols. The app and helpers use App Sandbox without network entitlements. The packaging script verifies signatures and runs the bundled self-test before building the DMG. GitHub Actions publishes the DMG and SHA256 as a workflow artifact only if tests pass.
 
 The DMG includes an ad-hoc signed app, not Developer ID signed or notarized. Gatekeeper may block it on other Macs. Do not disable Gatekeeper globally. Build locally and verify source, signature and entitlements before use. No claim of complete security audit or guaranteed absence of backdoors: runtime network isolation and real-world repair accuracy require further verification.
 

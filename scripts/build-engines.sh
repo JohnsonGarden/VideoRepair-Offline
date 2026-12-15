@@ -47,7 +47,12 @@ make -j"$jobs"
 make install
 cd "$ROOT"
 cp "$prefix/bin/ffmpeg" "$prefix/bin/ffprobe" Engines/
-cd .build/upstream/untrunc
+# Keep pinned upstream checkout pristine; patch a separate build copy.
+[[ ! -e .build/untrunc-build ]]
+mkdir -p .build/untrunc-build
+cp -R .build/upstream/untrunc/src .build/untrunc-build/
+python3 scripts/harden-untrunc.py .build/untrunc-build/src/common.cpp
+cd .build/untrunc-build
 # Compile the CLI directly; do not invoke the upstream auto-download Makefile.
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 read -r -a libs <<< "$(pkg-config --static --libs libavformat libavcodec libavutil)"

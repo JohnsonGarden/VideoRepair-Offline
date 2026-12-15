@@ -11,10 +11,11 @@ app="dist/VideoRepairOffline.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ThirdParty"
 cp Info.plist "$app/Contents/Info.plist"
 cp .build/notices/* "$app/Contents/Resources/ThirdParty/"
+cp LICENSE "$app/Contents/Resources/ThirdParty/App-LICENSE.txt"
 cp Engines/SHA256SUMS "$app/Contents/Resources/ThirdParty/unsigned-engine-SHA256SUMS"
 for engine in ffmpeg ffprobe untrunc; do
     [[ -f Engines/$engine && ! -L Engines/$engine ]]
-    lipo -verify_arch arm64 "Engines/$engine"
+    lipo "Engines/$engine" -verify_arch arm64
     otool -L "Engines/$engine" | awk 'NR>1 && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {bad=1} END {exit bad}'
     cp "Engines/$engine" "$app/Contents/MacOS/$engine"
     chmod 755 "$app/Contents/MacOS/$engine"
