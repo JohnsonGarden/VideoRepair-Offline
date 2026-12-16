@@ -8,3 +8,5 @@
 - Keep originals/backups; do not upload private media or logs to issue trackers. Temporary files can remain after a crash; cleanup is best effort, not secure erasure. App sandbox does not prevent other software syncing output folders.
 
 - v0.2.0: read-only streaming marker scan, bounded candidate checks and local-only diagnostic report. Header salvage only in private copy, preserving absolute offsets and requiring structural evidence and full decode. High entropy and marker matches are not proof of encryption or valid media. Tests cover zero files and chunk-boundary signatures.
+
+- v0.3.0: orphan track salvage uses original tables only, bounded counts and memory, local self-contained data references, non-overlapping chunks inside a single EOF-aligned mdat, and full decode plus stream/sample-count checks. No external references or guessed offsets. Movie-level edits are discarded; retained tracks may be incomplete.

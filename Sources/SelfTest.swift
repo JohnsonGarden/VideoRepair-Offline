@@ -105,6 +105,59 @@ enum SelfTest {
         let edgeScan = try BinaryForensics.scan(edge)
         try require(edgeScan.hits["mdat"] == 1 && edgeScan.plausible["mdat"]?.first?.offset == UInt64(4*1024*1024-6),"chunk overlap scan failed")
         print("PASS: binary scanner, chunk overlap, zero detection, exact-offset header recovery (20 frames), original unchanged")
+        // Simulate the reported shape: corrupt all metadata outside intact
+        // trak boxes before a complete EOF-aligned mdat. Never use user media.
+        func orphanFixture(_ source: URL,_ target: URL) throws -> BinaryForensics.Scan {
+            let fast = dir.appendingPathComponent("fast-\(UUID().uuidString).mp4")
+            let remux = try core.run(tools.ffmpeg,["-nostdin","-v","error","-i",source.path,"-map","0:v","-map","0:a?","-c","copy","-movflags","+faststart",fast.path],in:dir)
+            try require(remux.code == 0,"faststart fixture failed")
+            let originalScan = try BinaryForensics.scan(fast)
+            guard let md = originalScan.chain.first(where:{$0.type == "mdat"}),let mo = originalScan.chain.first(where:{$0.type == "moov"}) else {throw RepairError(message:"fixture missing mdat/moov")}
+            try require(mo.end <= md.offset && md.end == originalScan.size,"fixture has wrong layout")
+            let h = try FileHandle(forReadingFrom:fast); defer {try? h.close()}
+            let tracks = try OrphanTrackRecovery.children(h,mo,["mvhd","trak","udta","free","meta","iods"]).filter{$0.type == "trak"}
+            var bytes = try Data(contentsOf:fast)
+            let prefix = Data(repeating:0xA7,count:Int(md.offset))
+            var damaged = prefix
+            for t in tracks {damaged.replaceSubrange(Int(t.offset)..<Int(t.end),with:bytes[Int(t.offset)..<Int(t.end)])}
+            bytes.replaceSubrange(0..<Int(md.offset),with:damaged)
+            try bytes.write(to:target)
+            return try BinaryForensics.scan(target)
+        }
+        let orphanVideo = dir.appendingPathComponent("orphan-video.mp4")
+        let os = try orphanFixture(h264,orphanVideo)
+        try require((os.plausible["moov"] ?? []).isEmpty,"orphan fixture unexpectedly contains moov")
+        let oa = try OrphanTrackRecovery.inspect(orphanVideo,os)
+        try require(oa.tracks.count == 1 && oa.tracks.first?.sampleCount == 20,"original video samples not identified")
+        let oh = try core.digest(orphanVideo)
+        let ov = try core.repair(source:orphanVideo,reference:nil,outputDir:out,strategy:.auto)
+        try require(ov.method == .structure,"orphan video did not exercise deep recovery")
+        let op = try core.probe(ov.output,in:dir)
+        try require(op.streams.first?.nb_frames == "20" && abs((op.duration ?? 0)-2)<0.11,"orphan recovery lost video frames")
+        let orphanAfter = try core.digest(orphanVideo)
+        try require(orphanAfter == oh,"orphan original modified")
+        expectedOutputs += 1
+        let orphanAV = dir.appendingPathComponent("orphan-av.mp4")
+        let avs = try orphanFixture(input,orphanAV)
+        let ava = try OrphanTrackRecovery.inspect(orphanAV,avs)
+        try require(ava.tracks.count == 2 && ava.tracks.contains(where:{$0.handler == "soun"}),"audio/video orphan tables not identified: \(ava.summary)")
+        let av = try core.repair(source:orphanAV,reference:nil,outputDir:out,strategy:.auto)
+        let avp = try core.probe(av.output,in:dir)
+        try require(av.method == .structure && avp.video && avp.audio,"orphan AV recovery failed")
+        expectedOutputs += 1
+        // Corrupt an original video chunk offset: never export a guessed track.
+        let invalid = dir.appendingPathComponent("orphan-bad-offset.mp4")
+        var invalidData = try Data(contentsOf:orphanVideo)
+        guard let co = invalidData.range(of:Data("stco".utf8)) else {throw RepairError(message:"fixture missing stco")}
+        invalidData.replaceSubrange(co.lowerBound+12..<co.lowerBound+16,with:Data([0,0,0,0]))
+        try invalidData.write(to:invalid)
+        let badScan = try BinaryForensics.scan(invalid)
+        let badAnalysis = try OrphanTrackRecovery.inspect(invalid,badScan)
+        try require(badAnalysis.tracks.isEmpty && !badAnalysis.rejected.isEmpty,"invalid chunk offset accepted")
+        failed = false
+        do {_ = try core.repair(source:invalid,reference:nil,outputDir:out,strategy:.auto)} catch {failed = true}
+        try require(failed,"invalid orphan was exported")
+        print("PASS: orphan H.264 20 frames without reference, original AV tracks, out-of-mdat offset rejection")
         let link = dir.appendingPathComponent("link.mp4"); try fm.createSymbolicLink(at: link, withDestinationURL: input)
         failed = false
         do { _ = try core.repair(source: link, reference: nil, outputDir: out, strategy: .auto) } catch { failed = true }

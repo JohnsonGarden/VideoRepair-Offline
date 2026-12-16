@@ -12,6 +12,10 @@ Select **深度诊断** to scan without choosing an output folder. Reports inclu
 
 Automatic mode adds a conservative **深度容器抢救** strategy before reference reconstruction when standard parsing fails. It replaces only a corrupted prefix of at most 1 MiB with a same-length free box in a private copy, requiring a contiguous suffix with credible mdat and moov structure. Absolute media offsets stay unchanged. FFmpeg remux and full decode must pass before export. Does not reconstruct arbitrary overwritten bytes or decrypt files. Raw H.264/H.265 without identifiable boundaries and mixed audio recovery remain out of scope.
 
+## v0.3.0: orphan track reconstruction
+
+When no complete moov survives, deep recovery checks a unique EOF-aligned mdat with an intact orphan trak before it. It validates original sample description, self-contained local data reference, media timescale, stts/stsz/stsc/stco or co64, optional ctts/stss, sample counts and byte ranges (including cross-track overlap). It synthesizes a movie header and appends recovered tracks in a private copy while preserving all original media offsets. No reference video or fabricated sample tables are needed. At least one credible video track is required. Audio is retained only when its independent tables survive; audio-only export is not yet supported. Movie-level edits are not carried over; timing and synchronization may differ. Decode and track/sample count validation remain mandatory before export. No guarantee of recovery for arbitrary corruption, missing codec configuration, encrypted media, fragmented files, external references or unsupported tables.
+
 ## Build and packaging
 
 Apple Silicon macOS with Xcode command line tools, git, pkg-config and Python 3. Build downloads happen only in the explicit fetch phase:

@@ -4,7 +4,7 @@ import Darwin
 /// Read-only, bounded, streaming ISO BMFF diagnostics. Signature hits alone
 /// are not proof of a box or recoverable media.
 enum BinaryForensics {
-    static let markers = ["ftyp","mdat","moov","moof","avcC","hvcC","trak","mvhd","stbl"]
+    static let markers = ["ftyp","mdat","moov","moof","avcC","hvcC","trak","mvhd","stbl","tkhd","mdhd","hdlr","stsd","stts","stsc","stsz","stco","co64","stss","ctts"]
     static let top = Set(["ftyp","mdat","moov","moof","free","skip","wide","sidx","styp","mfra","uuid","pdin"])
     static let limit: UInt64 = 1_073_741_824
     struct Box {
@@ -43,7 +43,7 @@ enum BinaryForensics {
             else if (plausible["mdat"] ?? []).isEmpty && !chain.contains(where: {$0.type == "mdat"}) {
                 lines.append("未发现边界合理的 mdat；可能为头部/数据损坏、其他格式、加密或原始码流。不能据此认定已加密或不可恢复。")
             } else if (plausible["moov"] ?? []).isEmpty && !chain.contains(where: {$0.type == "moov"}) {
-                lines.append("发现疑似媒体块，但未发现合理 moov。建议提供同源参考视频。")
+                lines.append("发现疑似媒体块，但未发现合理 moov。将优先验证残存 trak 原始索引；索引不全时再尝试同源参考视频。")
             } else {
                 lines.append("存在可能的容器结构；仍需引擎解码验证。")
             }

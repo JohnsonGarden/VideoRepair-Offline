@@ -28,7 +28,7 @@ struct ContentView: View {
                 Image(systemName: "film").font(.system(size: 38))
                 VStack(alignment: .leading) {
                     Text("VideoRepair Offline").font(.largeTitle.bold())
-                    Text("v0.2.0 · 本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
+                    Text("v0.3.0 · 本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
                 }; Spacer()
             }
             GroupBox("修复设置") {
@@ -90,6 +90,12 @@ struct ContentView: View {
                     defer {try? core.fm.removeItem(at:dir)}
                     let copy = dir.appendingPathComponent("input.mp4")
                     try core.snapshot(source,to:copy)
+                    if !(scan.plausible["trak"] ?? []).isEmpty && (scan.plausible["moov"] ?? []).isEmpty {
+                        do {
+                            let analysis = try OrphanTrackRecovery.inspect(copy,scan)
+                            DispatchQueue.main.async {log += "\n"+analysis.summary+"\n"}
+                        } catch {DispatchQueue.main.async {log += "\n"+error.localizedDescription+"\n"}}
+                    }
                     do {
                         let p = try core.probe(copy,in:dir)
                         let description = p.streams.map { "\($0.codec_type ?? "?"): \($0.codec_name ?? "?")" }.joined(separator:", ")
