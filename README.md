@@ -1,32 +1,64 @@
 # VideoRepair Offline
 
-Native SwiftUI MP4 repair for Apple Silicon macOS 13+. Development preview: never use the only copy of a file. No account, analytics, cloud processing, automatic updates, or runtime dependency installation.
+**Repair damaged MP4 videos locally on your Mac. No uploads. No account.**
 
-## Workflow
+**在 Mac 上离线抢救损坏的 MP4 视频，无需上传，无需注册。**
 
-Select a damaged MP4 (up to 1 GiB), optionally a healthy reference with matching camera/codec settings, and a local non-synced output directory. Automatic mode tries stream-copy remux, dropping corrupt packets, deep container recovery, then reference-based Untrunc repair. The original is opened read-only and copied to a private job directory. Candidates must pass full audio/video decoding before exclusive export under a unique filename. Subtitle/data tracks and metadata may be omitted; decoded output may be incomplete. If Untrunc fails validation, a constrained fallback can reconstruct a single H.264 video track (complete four-byte length-prefixed NAL sequence, no interleaved audio, no B frames) with SPS/PPS and estimated frame rate from a matching reference. Original timestamps are not recoverable by this route. Missing media bytes cannot be recovered.
+[English](#english) · [简体中文](#简体中文) · [Download / 下载](https://github.com/JohnsonGarden/VideoRepair-Offline/actions/runs/49818482783/artifacts/17010528065)
 
-## v0.2.0: binary diagnostics and prefix recovery
+![macOS](https://img.shields.io/badge/macOS-13%2B-blue)
+![Architecture](https://img.shields.io/badge/architecture-Apple%20Silicon-lightgrey)
+![Version](https://img.shields.io/badge/version-0.4.0-blue)
+![License](https://img.shields.io/badge/app%20license-MIT-green)
 
-Select **深度诊断** to scan without choosing an output folder. Reports include top-level ISO BMFF boxes, bounded marker candidates, exact zero-byte ratio, sampled Shannon entropy and actual FFprobe errors (including signal termination). The source is read-only; diagnostics and logs are not uploaded. Copying a report is an explicit user action; engine logs may contain local paths. The original sample is never committed.
+## English
 
-Automatic mode adds a conservative **深度容器抢救** strategy before reference reconstruction when standard parsing fails. It replaces only a corrupted prefix of at most 1 MiB with a same-length free box in a private copy, requiring a contiguous suffix with credible mdat and moov structure. Absolute media offsets stay unchanged. FFmpeg remux and full decode must pass before export. Does not reconstruct arbitrary overwritten bytes or decrypt files. Raw H.264/H.265 without identifiable boundaries remain out of scope.
+VideoRepair Offline is a native SwiftUI utility for recovering damaged MP4 files, including files that fail with `moov atom not found`. It combines FFmpeg, Untrunc and independent ISO BMFF / H.264 reconstruction algorithms. All repair operations run locally.
 
-## v0.3.0: orphan track reconstruction
+### Features
 
-When no complete moov survives, deep recovery checks a unique EOF-aligned mdat with an intact orphan trak before it. It validates original sample description, self-contained local data reference, media timescale, stts/stsz/stsc/stco or co64, optional ctts/stss, sample counts and byte ranges (including cross-track overlap). It synthesizes a movie header and appends recovered tracks in a private copy while preserving all original media offsets. No reference video or fabricated sample tables are needed. At least one credible video track is required. Audio is retained only when its independent tables survive; audio-only export is not yet supported. Movie-level edits are not carried over; timing and synchronization may differ. Decode and track/sample count validation remain mandatory before export. No guarantee of recovery for arbitrary corruption, missing codec configuration, encrypted media, fragmented files, external references or unsupported tables.
+- Automatic repair: lossless remux, corrupt-packet skipping, deep container recovery and optional reference-based repair.
+- Read-only binary diagnostics: box boundaries, sample-table candidates, zero-byte ratio and sampled entropy.
+- Rebuild missing movie metadata from surviving track indexes while preserving media offsets.
+- Reference-free H.264 reconstruction from surviving audio, chunk and sync-sample tables when strict validation succeeds.
+- Full audio/video decoding before export; never overwrite the original.
+- No runtime downloads, analytics, accounts, cloud processing or automatic updates.
 
-## v0.4.0 — QuickTime data handlers and interleaved AVC recovery
+### Real-world validation — v0.4.0
 
-Deep recovery now accepts one optional QuickTime data handler inside minf. Only one self-contained url or alis entry with flag 1 and no payload is allowed. The output uses a new local data reference. An external alias is never followed.
+A previously unplayable 567.69 MB MP4 with missing movie metadata was recovered without a reference video. The algorithm reconstructed 22,310 H.264 frames and 69,723 audio samples; all 744 IDR positions matched the surviving sync table. Full decoding passed, and the user confirmed audio and seeking worked. Estimated duration: 24 min 47 sec. This is one verified case, not a universal success rate or proof of byte-for-byte recovery.
 
-When only an audio track survives, the app can use independent stco and stss tables ahead of it. Audio chunks and video offsets must partition the entire mdat payload. Each video chunk must contain complete four-byte length-prefixed AVC units. The fallback requires one I/P slice per picture and verifies IDR numbers against every sync entry. Missing, ambiguous, or inconsistent data stops this path. The app does not export audio alone.
+### Download and use
 
-Use **深度容器抢救** or **自动**. The app uses inline SPS/PPS when present. If both are missing, select a healthy H.264 reference from the same device with matching settings and no B frames. A reference audio track is allowed. Only decoder parameters are read from the reference for this method. Original timestamps are unknown. The app estimates a constant rate from the audio duration. Check timing, sync, and picture quality even after frame counts and full decoding pass. This method cannot restore overwritten media or guarantee that the supplied parameters match.
+Requires Apple Silicon and macOS 13 or later. Input MP4 limit: 1 GiB.
 
-## Build and packaging
+1. Download the [v0.4.0 CI artifact](https://github.com/JohnsonGarden/VideoRepair-Offline/actions/runs/49818482783/artifacts/17010528065) (GitHub sign-in may be required).
+2. Extract the ZIP, open the DMG and copy the app to Applications.
+3. Select a damaged MP4 and a local, non-synced output directory.
+4. Choose automatic repair (自动) or deep container recovery (深度容器抢救). Add a healthy reference from the same device only if needed.
+5. Start repair and verify playback, duration, seeking and audio synchronization in the exported file.
 
-Apple Silicon macOS with Xcode command line tools, git, pkg-config and Python 3. Build downloads happen only in the explicit fetch phase:
+The app is ad-hoc signed, not notarized or Developer ID signed. Gatekeeper may block it. Prefer a verified local build; do not disable Gatekeeper globally. Keep the original file and a backup.
+
+### Recovery strategies and limitations
+
+| Strategy | Requirements |
+| --- | --- |
+| Remux / skip corrupt packets | Readable container and usable media packets |
+| Prefix recovery | Contiguous valid mdat/moov suffix; corrupted prefix at most 1 MiB |
+| Orphan track recovery | Valid original sample tables, self-contained data references and at least one video track |
+| Interleaved AVC recovery | Surviving audio index, independent stco/stss, complete non-overlapping media coverage, four-byte NAL lengths, one I/P slice per picture and matching IDR positions |
+| Reference-based repair | Compatible healthy recording; constrained H.264 fallback where applicable |
+
+Inline SPS/PPS are preferred for AVC reconstruction; compatible reference decoder parameters may be used when both are missing. Original timestamps and movie edit lists may be lost; constant frame rate can be estimated from audio duration. Audio-only export, arbitrary HEVC reconstruction, encrypted media and unsupported fragmented layouts are not guaranteed or supported by these recovery paths. Missing or overwritten media cannot be recreated. Subtitles, data tracks and metadata may be omitted. Full decoding is not proof that all original content survived.
+
+### Privacy and security
+
+The source is opened read-only and copied into a private job directory. Exports use exclusive filenames. The app and helpers use macOS App Sandbox without network entitlements; FFmpeg networking is disabled and protocols are restricted to file/pipe. Upstream revisions are pinned and Untrunc crash-time shell/GDB spawning is removed. Diagnostics may contain local paths; redact before sharing. No user media is committed or used in CI. These measures are not a comprehensive security audit.
+
+### Build from source
+
+On Apple Silicon macOS with Xcode command line tools, git, pkg-config and Python 3:
 
 ```bash
 bash scripts/build-engines.sh fetch
@@ -34,10 +66,71 @@ bash scripts/build-engines.sh build
 bash scripts/package.sh
 ```
 
-The independent app is MIT-licensed; the included upstream engines retain their own licenses. The build removes Untrunc's crash-time Shell/GDB spawning with a small auditable patch, pins upstream revisions, statically links FFmpeg into its CLI and Untrunc, disables networking and allows only file/pipe protocols. The app and helpers use App Sandbox without network entitlements. The packaging script verifies signatures and runs the bundled self-test before building the DMG. GitHub Actions publishes the DMG and SHA256 as a workflow artifact only if tests pass.
+Network downloads occur in the explicit fetch phase. Packaging verifies signatures and runs self-tests before creating the DMG. [GitHub Actions](https://github.com/JohnsonGarden/VideoRepair-Offline/actions) publishes DMG and SHA256 artifacts after successful tests.
 
-The DMG includes an ad-hoc signed app, not Developer ID signed or notarized. Gatekeeper may block it on other Macs. Do not disable Gatekeeper globally. Build locally and verify source, signature and entitlements before use. No claim of complete security audit or guaranteed absence of backdoors: runtime network isolation and real-world repair accuracy require further verification.
+### License and contributions
 
-## Third-party sources
+The independent app is [MIT licensed](LICENSE). Untrunc is GPL-2.0; FFmpeg is built with GPL enabled. Distributed DMGs include upstream notices and corresponding source archives, including build scripts. See [engine build script](scripts/build-engines.sh) for pinned revisions. Report issues with redacted diagnostics and synthetic reproductions, not private recordings.
 
-Application code is an independent implementation. Untrunc is GPL-2.0; FFmpeg is built with GPL enabled. The DMG contains upstream license notices and corresponding source archives (including build scripts). See pinned revisions in scripts/build-engines.sh. No third-party binary downloads at runtime. No user media in source control or CI.
+---
+
+## 简体中文
+
+VideoRepair Offline 是一款基于 SwiftUI 的 macOS 原生视频修复工具，面向无法播放、容器损坏或出现 `moov atom not found` 的 MP4 文件。结合 FFmpeg、Untrunc 和独立实现的 ISO BMFF / H.264 重建算法，修复过程完全在本地执行。
+
+### 核心功能
+
+- 自动修复：无损重新封装、跳过损坏包、深度容器抢救及可选参考视频修复。
+- 只读二进制诊断：识别容器边界、残存索引、零字节比例和采样信息熵。
+- 利用残存轨道索引重建电影元数据，保留原媒体偏移。
+- 满足严格校验条件时，利用残存音频、视频分块和关键帧索引，无参考重建 H.264 视频。
+- 导出前完整解码音视频，不覆盖原文件。
+- 无账号、无遥测、无云端处理、无运行时依赖下载或自动更新。
+
+### 真实案例验证 — v0.4.0
+
+一个 567.69 MB、因电影元数据缺失而无法播放的 MP4，在没有参考视频的情况下成功恢复。重建了 22,310 帧 H.264 视频和 69,723 个音频样本，744 个 IDR 位置全部匹配残存关键帧索引。完整解码通过，用户确认音频及进度条拖动播放正常。估算时长约 24 分 47 秒。这是单个真实案例，并非通用成功率或逐字节恢复证明。
+
+### 下载与使用
+
+支持 Apple Silicon Mac、macOS 13 及以上版本；输入 MP4 最大 1 GiB。
+
+1. 下载 [v0.4.0 CI 安装包](https://github.com/JohnsonGarden/VideoRepair-Offline/actions/runs/49818482783/artifacts/17010528065)（可能需要登录 GitHub）。
+2. 解压 ZIP，打开 DMG，将应用拖入「应用程序」。
+3. 选择损坏视频及本地非云同步输出目录。
+4. 选择「自动」或「深度容器抢救」；仅在需要时添加同设备、同编码设置的正常参考视频。
+5. 开始修复，导出后检查播放、时长、进度条定位及音画同步。
+
+安装包采用临时签名（ad-hoc），未经 Apple 公证或 Developer ID 签名。Gatekeeper 可能阻止运行，建议优先自行验证并本地构建，不要全局关闭 Gatekeeper。请保留原文件及备份。
+
+### 修复策略与边界
+
+| 策略 | 适用条件 |
+| --- | --- |
+| 重新封装 / 跳过损坏包 | 容器可解析且存在有效媒体包 |
+| 损坏前缀抢救 | 连续有效的 mdat/moov 后缀，损坏前缀不超过 1 MiB |
+| 残存轨道重建 | 原始样本表有效、数据引用为本地自包含，至少一个视频轨道 |
+| 交错 AVC 重建 | 音频索引及独立 stco/stss 幸存，媒体范围完整且不重叠，四字节 NAL 长度、每画面一个 I/P slice、IDR 位置一致 |
+| 参考视频修复 | 编码设置匹配的正常录像；特定条件下支持 H.264 回退方案 |
+
+AVC 重建优先使用码流内 SPS/PPS，两者均缺失时可尝试匹配参考视频的解码参数。原始时间戳和电影级编辑列表可能无法恢复，帧率可能根据音轨时长估算。暂不支持单独导出音频；不保证任意 HEVC 重建、加密媒体或不受支持的分片布局。被覆盖或丢失的媒体数据无法凭空恢复，字幕、数据轨及元数据可能丢失。完整解码不等于原内容全部恢复。
+
+### 隐私与安全
+
+原文件以只读方式打开并复制至私有工作目录，导出不覆盖已有文件。应用及辅助程序采用无网络权限的 macOS App Sandbox；FFmpeg 禁用网络，仅允许 file/pipe 协议。固定上游源码版本，移除 Untrunc 崩溃时调用 Shell/GDB 的逻辑。诊断日志可能包含本地路径，分享前请脱敏。真实用户视频不进入仓库或 CI。上述措施不代表已完成全面安全审计。
+
+### 从源码构建
+
+在 Apple Silicon Mac 安装 Xcode 命令行工具、git、pkg-config 和 Python 3：
+
+```bash
+bash scripts/build-engines.sh fetch
+bash scripts/build-engines.sh build
+bash scripts/package.sh
+```
+
+依赖下载集中在显式 fetch 阶段。打包脚本验证签名并执行自测，成功后生成 DMG。[GitHub Actions](https://github.com/JohnsonGarden/VideoRepair-Offline/actions) 在测试通过后提供 DMG 与 SHA256 校验文件。
+
+### 开源许可与贡献
+
+独立应用代码采用 [MIT 许可证](LICENSE)。Untrunc 采用 GPL-2.0，FFmpeg 启用 GPL 构建。DMG 包含上游许可声明及对应源码归档和构建脚本。固定版本见 [引擎构建脚本](scripts/build-engines.sh)。欢迎提交 Issue，建议使用脱敏日志和合成测试样本，不要上传私人视频。
