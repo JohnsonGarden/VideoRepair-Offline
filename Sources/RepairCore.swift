@@ -19,7 +19,7 @@ struct Probe: Decodable {
     var audio: Bool { streams.contains { $0.codec_type == "audio" } }
     var duration: Double? { format?.duration.flatMap(Double.init) }
 }
-enum Strategy: String, CaseIterable { case auto = "自动", remux = "无损重新封装", rescue = "跳过损坏包", reference = "参考视频重建" }
+enum Strategy: String, CaseIterable { case auto = "自动", remux = "无损重新封装", rescue = "跳过损坏包", structure = "深度容器抢救", reference = "参考视频重建" }
 struct Outcome { let output: URL; let method: Strategy; let details: String }
 final class RepairCore {
     let tools: Tools
@@ -53,11 +53,16 @@ final class RepairCore {
         let reader = try FileHandle(forReadingFrom: log); defer { try? reader.close() }
         let size = try reader.seekToEnd(); try reader.seek(toOffset: size > 262144 ? size - 262144 : 0)
         let data = try reader.readToEnd() ?? Data()
-        return RunResult(code: p.terminationStatus, text: String(decoding: data, as: UTF8.self))
+        let text = String(decoding: data, as: UTF8.self)
+        if p.terminationReason == .uncaughtSignal {
+            throw RepairError(message: "\(executable.lastPathComponent) 引擎异常终止（信号 \(p.terminationStatus)），不是普通容器解析失败。\n\(text.suffix(2000))")
+        }
+        return RunResult(code: p.terminationStatus, text: text)
     }
     func probe(_ url: URL, in dir: URL) throws -> Probe {
         let r = try run(tools.ffprobe, ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov", "-show_streams", "-show_format", "-of", "json", url.path], in: dir, timeout: 120)
-        guard r.code == 0, let p = try? JSONDecoder().decode(Probe.self, from: Data(r.text.utf8)), p.video else { throw RepairError(message: "无法识别有效视频轨道：\(r.text.suffix(1800))") }
+        guard r.code == 0 else { throw RepairError(message: "FFprobe 退出码 \(r.code)：\(r.text.suffix(4000))") }
+        guard let p = try? JSONDecoder().decode(Probe.self, from: Data(r.text.utf8)), p.video else { throw RepairError(message: "FFprobe 未识别有效视频轨道：\(r.text.suffix(3000))") }
         return p
     }
     func digest(_ url: URL) throws -> SHA256.Digest {
@@ -124,18 +129,30 @@ final class RepairCore {
         defer { try? fm.removeItem(at: dir) }
         let broken = dir.appendingPathComponent("input.mp4"), ref = dir.appendingPathComponent("reference.mp4")
         report("复制源文件到私有工作区…"); try snapshot(source, to: broken)
-        let original = try? probe(broken, in: dir)
-        report(original == nil ? "容器或视频轨道无法识别" : "已识别视频轨道")
-        let methods: [Strategy] = strategy == .auto ? [.remux, .rescue, .reference] : [strategy]
+        var original: Probe?
+        var probeError = ""
+        do { original = try probe(broken, in: dir); report("已识别视频轨道") }
+        catch { probeError = error.localizedDescription; report("原始容器诊断：\(probeError)") }
+        let methods: [Strategy] = strategy == .auto ? [.remux, .rescue, .structure, .reference] : [strategy]
         var failures: [String] = []
+        if !probeError.isEmpty { failures.append(probeError) }
         for method in methods {
             if method == .reference && reference == nil { failures.append("缺少正常参考视频"); continue }
-            if method != .reference && original == nil { failures.append("\(method.rawValue)：无法读取原始容器"); continue }
+            if (method == .remux || method == .rescue) && original == nil { failures.append("\(method.rawValue)：无法读取原始容器"); continue }
             let candidate = dir.appendingPathComponent("candidate-\(UUID().uuidString).mp4")
             report("尝试：\(method.rawValue)")
             do {
                 let r: RunResult
-                if method == .reference {
+                if method == .structure {
+                    guard original == nil else { throw RepairError(message: "容器可识别，无需头部抢救") }
+                    let scan = try BinaryForensics.scan(broken, progress: report)
+                    report(scan.summary)
+                    let normalized = dir.appendingPathComponent("normalized.mp4")
+                    try BinaryForensics.restorePrefix(broken, scan: scan, destination: normalized)
+                    _ = try probe(normalized, in: dir)
+                    r = try run(tools.ffmpeg, ["-nostdin","-hide_banner","-v","error","-n","-protocol_whitelist","file,pipe","-f","mov","-i",normalized.path,"-map","0:v","-map","0:a?","-c","copy","-movflags","+faststart",candidate.path], in: dir)
+                    guard r.code == 0, r.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw RepairError(message:"抢救副本封装失败：\(r.text.suffix(2000))") }
+                } else if method == .reference {
                     guard let reference = reference else { throw RepairError(message: "缺少参考视频") }
                     try snapshot(reference, to: ref)
                     let referenceInfo = try validate(ref, in: dir, original: nil)

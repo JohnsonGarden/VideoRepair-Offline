@@ -6,6 +6,12 @@ Native SwiftUI MP4 repair for Apple Silicon macOS 13+. Development preview: neve
 
 Select a damaged MP4 (up to 1 GiB), optionally a healthy reference with matching camera/codec settings, and a local non-synced output directory. Automatic mode tries stream-copy remux, dropping corrupt packets, then reference-based Untrunc repair. The original is opened read-only and copied to a private job directory. Candidates must pass full audio/video decoding before exclusive export under a unique filename. Subtitle/data tracks and metadata may be omitted; decoded output may be incomplete. If Untrunc fails validation, a constrained fallback can reconstruct a single H.264 video track (complete four-byte length-prefixed NAL sequence, no interleaved audio, no B frames) with SPS/PPS and estimated frame rate from a matching reference. Original timestamps are not recoverable by this route. Missing media bytes cannot be recovered.
 
+## v0.2.0: binary diagnostics and prefix recovery
+
+Select **深度诊断** to scan without choosing an output folder. Reports include top-level ISO BMFF boxes, bounded marker candidates, exact zero-byte ratio, sampled Shannon entropy and actual FFprobe errors (including signal termination). The source is read-only; diagnostics and logs are not uploaded. Copying a report is an explicit user action; engine logs may contain local paths. The original sample is never committed.
+
+Automatic mode adds a conservative **深度容器抢救** strategy before reference reconstruction when standard parsing fails. It replaces only a corrupted prefix of at most 1 MiB with a same-length free box in a private copy, requiring a contiguous suffix with credible mdat and moov structure. Absolute media offsets stay unchanged. FFmpeg remux and full decode must pass before export. Does not reconstruct arbitrary overwritten bytes or decrypt files. Raw H.264/H.265 without identifiable boundaries and mixed audio recovery remain out of scope.
+
 ## Build and packaging
 
 Apple Silicon macOS with Xcode command line tools, git, pkg-config and Python 3. Build downloads happen only in the explicit fetch phase:

@@ -28,7 +28,7 @@ struct ContentView: View {
                 Image(systemName: "film").font(.system(size: 38))
                 VStack(alignment: .leading) {
                     Text("VideoRepair Offline").font(.largeTitle.bold())
-                    Text("本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
+                    Text("v0.2.0 · 本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
                 }; Spacer()
             }
             GroupBox("修复设置") {
@@ -45,10 +45,12 @@ struct ContentView: View {
                 }.padding(8).disabled(running)
             }
             HStack {
+                Button("深度诊断", action: diagnose).disabled(running || source == nil)
                 Button("开始修复", action: start).buttonStyle(.borderedProminent)
                     .disabled(running || source == nil || output == nil || (strategy == .reference && reference == nil))
                 if running { ProgressView().controlSize(.small); Text("处理中，请勿退出") }
                 Spacer()
+                Button("复制报告") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(log, forType: .string) }.disabled(running)
                 if let result = result { Button("在 Finder 中查看") { NSWorkspace.shared.activateFileViewerSelecting([result]) } }
             }
             GroupBox("本次任务（不持久化）") {
@@ -69,6 +71,34 @@ struct ContentView: View {
         panel.allowsMultipleSelection = false; panel.resolvesAliases = false
         if !directory { panel.allowedContentTypes = [.mpeg4Movie] }
         return panel.runModal() == .OK ? panel.url : nil
+    }
+    func diagnose() {
+        guard let source = source else { return }
+        running = true; result = nil; log = "开始只读深度诊断\n"
+        DispatchQueue.global(qos:.userInitiated).async {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            do {
+                let scan = try BinaryForensics.scan(source) { msg in
+                    DispatchQueue.main.async { log += msg + "\n" }
+                }
+                DispatchQueue.main.async { log += "\n" + scan.summary + "\n" }
+                if let tools = Tools.bundled {
+                    let core = RepairCore(tools:tools)
+                    let dir = core.fm.temporaryDirectory.appendingPathComponent("VideoRepair-diagnostic-\(UUID().uuidString)")
+                    try core.fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+                    defer {try? core.fm.removeItem(at:dir)}
+                    let copy = dir.appendingPathComponent("input.mp4")
+                    try core.snapshot(source,to:copy)
+                    do {
+                        let p = try core.probe(copy,in:dir)
+                        let description = p.streams.map { "\($0.codec_type ?? "?"): \($0.codec_name ?? "?")" }.joined(separator:", ")
+                        DispatchQueue.main.async { log += "\nFFprobe：\(description)，时长 \(p.duration.map {String($0)} ?? "未知") 秒\n" }
+                    } catch { DispatchQueue.main.async { log += "\n\(error.localizedDescription)\n" } }
+                }
+            } catch { DispatchQueue.main.async { log += "\n诊断异常：\(error.localizedDescription)\n" } }
+            DispatchQueue.main.async { running = false }
+        }
     }
     func start() {
         guard let source = source, let output = output, let tools = Tools.bundled else { return }

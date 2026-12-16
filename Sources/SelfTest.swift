@@ -73,6 +73,38 @@ enum SelfTest {
         let h264After = try core.digest(h264Broken)
         try require(h264After == h264BrokenHash, "H.264 damaged source changed")
         expectedOutputs += 1
+        // Corrupt only prefix, leaving all media offsets unchanged.
+        let full = try Data(contentsOf:h264)
+        let damagedHeader = dir.appendingPathComponent("header-damaged.mp4")
+        var damagedBytes = full
+        damagedBytes.replaceSubrange(0..<32,with:Data(repeating:0xA7,count:32))
+        try damagedBytes.write(to:damagedHeader)
+        let scan = try BinaryForensics.scan(damagedHeader)
+        try require(!scan.chainComplete && !(scan.plausible["mdat"] ?? []).isEmpty && !(scan.plausible["moov"] ?? []).isEmpty,"deep scan missed intact suffix")
+        let headerHash = try core.digest(damagedHeader)
+        // Use explicit structure mode: forced MOV probing may sometimes recover
+        // a damaged prefix directly, but this fixture deliberately breaks size.
+        let restored = dir.appendingPathComponent("restored-prefix.mp4")
+        try BinaryForensics.restorePrefix(damagedHeader,scan:scan,destination:restored)
+        let info = try core.validate(restored,in:dir,original:nil)
+        try require(info.streams.first?.nb_frames == "20","prefix recovery lost frames")
+        let afterHeader = try core.digest(damagedHeader)
+        try require(headerHash == afterHeader,"prefix repair modified original")
+        let zero = dir.appendingPathComponent("zero.mp4")
+        try Data(repeating:0,count:131072).write(to:zero)
+        let zeroScan = try BinaryForensics.scan(zero)
+        try require(zeroScan.zeroBytes == zeroScan.size && !zeroScan.chainComplete,"zero data misclassified")
+        var rejected = false
+        do { try BinaryForensics.restorePrefix(zero,scan:zeroScan,destination:dir.appendingPathComponent("bad.mp4")) } catch { rejected = true }
+        try require(rejected,"zero data accepted for repair")
+        // Boundary overlap: a marker split across two scanner chunks is found once.
+        let edge = dir.appendingPathComponent("edge.mp4")
+        var edgeData = Data(repeating:0xAC,count:4*1024*1024-6)
+        edgeData.append(contentsOf:[0,0,0,12,109,100,97,116,1,2,3,4])
+        try edgeData.write(to:edge)
+        let edgeScan = try BinaryForensics.scan(edge)
+        try require(edgeScan.hits["mdat"] == 1 && edgeScan.plausible["mdat"]?.first?.offset == UInt64(4*1024*1024-6),"chunk overlap scan failed")
+        print("PASS: binary scanner, chunk overlap, zero detection, exact-offset header recovery (20 frames), original unchanged")
         let link = dir.appendingPathComponent("link.mp4"); try fm.createSymbolicLink(at: link, withDestinationURL: input)
         failed = false
         do { _ = try core.repair(source: link, reference: nil, outputDir: out, strategy: .auto) } catch { failed = true }
