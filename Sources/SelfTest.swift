@@ -145,6 +145,8 @@ enum SelfTest {
         let avp = try core.probe(av.output,in:dir)
         try require(av.method == .structure && avp.video && avp.audio,"orphan AV recovery failed")
         expectedOutputs += 1
+        try testSplit(core,dir,out,h264)
+        expectedOutputs += 2
         // Corrupt an original video chunk offset: never export a guessed track.
         let invalid = dir.appendingPathComponent("orphan-bad-offset.mp4")
         var invalidData = try Data(contentsOf:orphanVideo)

@@ -22,30 +22,8 @@ enum H264Recovery {
               n > 0, d > 0, n <= 1_000_000, d <= 1_000_000,
               Double(n)/Double(d) >= 1, Double(n)/Double(d) <= 240 else { throw fail("参考帧率不受支持") }
 
-        let first = dir.appendingPathComponent("parameter-source.h264")
-        let extracted = try core.run(core.tools.ffmpeg, ["-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file,pipe", "-f", "mov", "-i", reference.path, "-map", "0:v:0", "-frames:v", "1", "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "h264", first.path], in: dir)
-        guard extracted.code == 0, let size = (try? first.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= 16*1024*1024 else { throw fail("无法读取参考编码参数") }
-        let packet = [UInt8](try Data(contentsOf: first))
-        var starts: [(offset: Int, payload: Int)] = []
-        var i = 0
-        while i + 3 <= packet.count {
-            if i + 4 <= packet.count && packet[i] == 0 && packet[i+1] == 0 && packet[i+2] == 0 && packet[i+3] == 1 { starts.append((i,i+4)); i += 4 }
-            else if packet[i] == 0 && packet[i+1] == 0 && packet[i+2] == 1 { starts.append((i,i+3)); i += 3 }
-            else { i += 1 }
-        }
+        let sets = try parameters(core:core,reference:reference,dir:dir)
         let marker = Data([0,0,0,1])
-        var sets: [Data] = [], kinds = Set<UInt8>()
-        for j in starts.indices {
-            let start = starts[j].payload, end = j+1 < starts.count ? starts[j+1].offset : packet.count
-            guard start < end else { continue }
-            let kind = packet[start] & 31
-            if kind == 7 || kind == 8 {
-                guard end-start <= 65536 else { throw fail("参考参数过大") }
-                sets.append(Data(packet[start..<end])); kinds.insert(kind)
-            }
-        }
-        guard kinds == Set([7,8]), sets.count <= 32 else { throw fail("缺少有效 SPS/PPS") }
-
         let input = try FileHandle(forReadingFrom: broken); defer { try? input.close() }
         let fileSize = try input.seekToEnd()
         var offset: UInt64 = 0
@@ -101,5 +79,31 @@ enum H264Recovery {
               let frames = v.nb_frames.flatMap(Int.init), frames > 0, frames <= pictures else { throw fail("输出轨道、尺寸或帧数验证失败") }
         core.report("H.264 备用重建通过：\(frames) 帧；按参考帧率重建时间轴，原始时间戳无法保证")
         return result
+    }
+    static func parameters(core: RepairCore,reference: URL,dir: URL) throws -> [Data] {
+        let first = dir.appendingPathComponent("parameter-\(UUID().uuidString).h264")
+        let extracted = try core.run(core.tools.ffmpeg, ["-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file,pipe", "-f", "mov", "-i", reference.path, "-map", "0:v:0", "-frames:v", "1", "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "h264", first.path], in: dir)
+        guard extracted.code == 0, let size = (try? first.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= 16*1024*1024 else { throw fail("无法读取参考编码参数") }
+        let packet = [UInt8](try Data(contentsOf: first))
+        var starts: [(offset: Int, payload: Int)] = []
+        var i = 0
+        while i + 3 <= packet.count {
+            if i + 4 <= packet.count && packet[i] == 0 && packet[i+1] == 0 && packet[i+2] == 0 && packet[i+3] == 1 { starts.append((i,i+4)); i += 4 }
+            else if packet[i] == 0 && packet[i+1] == 0 && packet[i+2] == 1 { starts.append((i,i+3)); i += 3 }
+            else { i += 1 }
+        }
+        var sets: [Data] = [], kinds = Set<UInt8>()
+        for j in starts.indices {
+            let start = starts[j].payload, end = j+1 < starts.count ? starts[j+1].offset : packet.count
+            guard start < end else { continue }
+            let kind = packet[start] & 31
+            if kind == 7 || kind == 8 {
+                guard end-start <= 65536 else { throw fail("参考参数过大") }
+                sets.append(Data(packet[start..<end])); kinds.insert(kind)
+            }
+        }
+        guard kinds == Set([7,8]), sets.count <= 32 else { throw fail("缺少有效 SPS/PPS") }
+
+        return sets
     }
 }

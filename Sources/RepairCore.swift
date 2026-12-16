@@ -12,7 +12,7 @@ struct Tools {
 }
 struct RunResult { let code: Int32; let text: String }
 struct Probe: Decodable {
-    struct Stream: Decodable { let codec_type: String?; let codec_name: String?; let width: Int?; let height: Int?; let has_b_frames: Int?; let avg_frame_rate: String?; let nb_frames: String? }
+    struct Stream: Decodable { let codec_type: String?; let codec_name: String?; let width: Int?; let height: Int?; let has_b_frames: Int?; let avg_frame_rate: String?; let nb_frames: String?; let duration: String? }
     struct Format: Decodable { let duration: String? }
     let streams: [Stream]; let format: Format?
     var video: Bool { streams.contains { $0.codec_type == "video" && ($0.width ?? 0) > 0 && ($0.height ?? 0) > 0 } }
@@ -156,28 +156,36 @@ final class RepairCore {
                         if fm.fileExists(atPath: normalized.path) {try fm.removeItem(at: normalized)}
                         let analysis = try OrphanTrackRecovery.inspect(broken,scan)
                         report(analysis.summary)
+                        if analysis.split?.needsParameters == true && reference == nil {
+                            throw RepairError(message:"已分离音视频块，但缺少 SPS/PPS。请添加同源 H.264 参考视频。")
+                        }
                         try OrphanTrackRecovery.restore(broken,analysis,destination:normalized)
                         orphan = analysis
                     }
-                    let normalizedInfo = try probe(normalized, in: dir)
-                    if let orphan = orphan {
-                        guard normalizedInfo.streams.count == orphan.tracks.count,
-                              normalizedInfo.streams.filter({$0.codec_type == "video"}).count == orphan.tracks.filter({$0.handler == "vide"}).count,
-                              normalizedInfo.streams.filter({$0.codec_type == "audio"}).count == orphan.tracks.filter({$0.handler == "soun"}).count else {
-                            throw RepairError(message:"重建后的轨道数量与原始索引不符")
+                    if let analysis = orphan, let plan = analysis.split, let audio = analysis.tracks.first {
+                        r = try OrphanTrackRecovery.muxSplit(plan,audio:audio,normalized:normalized,
+                            reference:reference,core:self,dir:dir,candidate:candidate)
+                    } else {
+                        let normalizedInfo = try probe(normalized, in: dir)
+                        if let orphan = orphan {
+                            guard normalizedInfo.streams.count == orphan.tracks.count,
+                                  normalizedInfo.streams.filter({$0.codec_type == "video"}).count == orphan.tracks.filter({$0.handler == "vide"}).count,
+                                  normalizedInfo.streams.filter({$0.codec_type == "audio"}).count == orphan.tracks.filter({$0.handler == "soun"}).count else {
+                                throw RepairError(message:"重建后的轨道数量与原始索引不符")
+                            }
+                            for (stream,track) in zip(normalizedInfo.streams,orphan.tracks) {
+                                guard stream.nb_frames.flatMap(Int.init) == track.sampleCount else {throw RepairError(message:"重建后的样本计数与原始索引不符")}
+                            }
+                            report("原始采样表重建成功；电影级编辑列表未恢复，时长和音画同步需实机核对。")
                         }
-                        for (stream,track) in zip(normalizedInfo.streams,orphan.tracks) {
-                            guard stream.nb_frames.flatMap(Int.init) == track.sampleCount else {throw RepairError(message:"重建后的样本计数与原始索引不符")}
+                        r = try run(tools.ffmpeg, ["-nostdin","-hide_banner","-v","error","-n","-protocol_whitelist","file,pipe","-f","mov","-i",normalized.path,"-map","0:v","-map","0:a?","-c","copy","-movflags","+faststart",candidate.path], in: dir)
+                        guard r.code == 0, r.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw RepairError(message:"抢救副本封装失败：\(r.text.suffix(2000))") }
+                        if let orphan = orphan {
+                            let outputInfo = try probe(candidate,in:dir)
+                            let expected = orphan.tracks.map { "\($0.handler == "vide" ? "video":"audio"):\($0.sampleCount)" }.sorted()
+                            let actual = outputInfo.streams.map { "\($0.codec_type ?? "?"):\($0.nb_frames ?? "?")" }.sorted()
+                            guard expected == actual else {throw RepairError(message:"封装后的轨道或样本计数发生变化")}
                         }
-                        report("原始采样表重建成功；电影级编辑列表未恢复，时长和音画同步需实机核对。")
-                    }
-                    r = try run(tools.ffmpeg, ["-nostdin","-hide_banner","-v","error","-n","-protocol_whitelist","file,pipe","-f","mov","-i",normalized.path,"-map","0:v","-map","0:a?","-c","copy","-movflags","+faststart",candidate.path], in: dir)
-                    guard r.code == 0, r.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw RepairError(message:"抢救副本封装失败：\(r.text.suffix(2000))") }
-                    if let orphan = orphan {
-                        let outputInfo = try probe(candidate,in:dir)
-                        let expected = orphan.tracks.map { "\($0.handler == "vide" ? "video":"audio"):\($0.sampleCount)" }.sorted()
-                        let actual = outputInfo.streams.map { "\($0.codec_type ?? "?"):\($0.nb_frames ?? "?")" }.sorted()
-                        guard expected == actual else {throw RepairError(message:"封装后的轨道或样本计数发生变化")}
                     }
                 } else if method == .reference {
                     guard let reference = reference else { throw RepairError(message: "缺少参考视频") }

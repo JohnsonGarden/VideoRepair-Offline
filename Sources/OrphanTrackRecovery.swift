@@ -20,13 +20,15 @@ enum OrphanTrackRecovery {
         let media: Box
         let tracks: [Track]
         let rejected: [String]
+        let split: SplitIndex?
+        let diagnostics: [String]
         var summary: String {
             var lines = ["残存轨道解析：mdat @ \(media.offset)，长度 \(media.size)"]
             for t in tracks {
                 lines.append(String(format:"  轨道 %llu：%@ / %@，%d 个样本，%.3f 秒，索引范围校验通过",t.id,t.handler,t.codec,t.sampleCount,t.seconds))
             }
-            lines += rejected
-            if tracks.allSatisfy({$0.handler != "vide"}) { lines.append("没有通过校验的视频轨道；仅音频轨道暂不单独导出。") }
+            lines += rejected + diagnostics
+            if split == nil && tracks.allSatisfy({$0.handler != "vide"}) { lines.append("没有通过校验的视频轨道；仅音频轨道暂不单独导出。") }
             lines.append("索引校验不等于解码成功；原电影级编辑列表和轨道同步偏移无法保证恢复。")
             return lines.joined(separator:"\n")
         }
@@ -53,7 +55,13 @@ enum OrphanTrackRecovery {
     static func children(_ h: FileHandle,_ b: Box,_ allowed: Set<String>,skip: UInt64 = 0) throws -> [Box] {
         try must(b.size >= b.header+skip,"\(b.type) 子结构头不完整")
         let (items,good) = try BinaryForensics.chain(h,from:b.offset+b.header+skip,end:b.end,allowed:allowed)
-        try must(good,"\(b.type) 子结构不连续或包含未知类型")
+        if !good {
+            let pos = items.last?.end ?? (b.offset+b.header+skip)
+            let bytes = try BinaryForensics.read(h,at:pos,count:Int(min(8,b.end-pos)))
+            let tag = bytes.dropFirst(4)
+            let name = tag.count == 4 && tag.allSatisfy({$0 >= 32 && $0 <= 126}) ? String(decoding:tag,as:UTF8.self) : "未知"
+            throw fail("\(b.type) @ \(pos) 子结构 \(name) 类型或长度异常")
+        }
         return items
     }
     static func one(_ boxes: [Box],_ name: String) throws -> Box {
@@ -84,18 +92,28 @@ enum OrphanTrackRecovery {
         try must(timescale > 0 && timescale <= 1_000_000_000,"mdhd 时间基准异常")
         let handler = String(decoding:hd[8..<12],as:UTF8.self)
         try must(handler == "vide" || handler == "soun","不支持轨道类型 \(handler)")
-        let mi = try children(h,one(m,"minf"),["vmhd","smhd","hmhd","nmhd","gmhd","dinf","stbl","free"])
-        _ = try one(mi,handler == "vide" ? "vmhd":"smhd")
+        let mi = try children(h,one(m,"minf"),["hdlr","vmhd","smhd","hmhd","nmhd","gmhd","dinf","stbl","free"])
+        // QuickTime may put an additional data handler next to smhd/vmhd.
+        // Never use its name or a file alias to open another resource.
+        if mi.contains(where:{$0.type == "hdlr"}) {
+            let dataHandler = try read(h,one(mi,"hdlr"),cap:4096)
+            try must(dataHandler.count >= 24 && dataHandler[0] == 0,"minf.hdlr 头无效")
+            let kind = try u(dataHandler,4,4)
+            try must(kind == 0x64686c72 || kind == 0,"minf.hdlr 不是数据处理器")
+        }
+        let mediaHeader = try one(mi,handler == "vide" ? "vmhd":"smhd")
         let di = try children(h,one(mi,"dinf"),["dref","free"])
         let dr = try one(di,"dref"), drData = try read(h,dr)
         try must(drData.count >= 8 && drData[0] == 0,"dref 无效")
         let refCount = try u(drData,4,4)
         try must(refCount == 1,"仅支持单一本地数据引用")
-        let refs = try children(h,dr,["url "],skip:8)
-        let url = try read(h,one(refs,"url "))
+        let refs = try children(h,dr,["url ","alis"],skip:8)
+        try must(refs.count == 1,"数据引用数量不符")
+        let url = try read(h,refs[0])
         let flags = try u(url,0,4)
         try must(url.count == 4 && flags == 1,"拒绝外部媒体引用")
-        let st = try children(h,one(mi,"stbl"),["stsd","stts","ctts","stsc","stsz","stco","co64","stss","sdtp","sgpd","sbgp","subs","stdp","padb","free","stps"])
+        let sampleTable = try one(mi,"stbl")
+        let st = try children(h,sampleTable,["stsd","stts","ctts","stsc","stsz","stco","co64","stss","sdtp","sgpd","sbgp","subs","stdp","padb","free","stps"])
         let desc = try one(st,"stsd"), sd = try read(h,desc)
         let sdCount = try u(sd,4,4)
         try must(sd.count >= 24 && sd[0] == 0 && sdCount == 1,"仅支持一个样本描述")
@@ -185,7 +203,14 @@ enum OrphanTrackRecovery {
         tkData.replaceSubrange(dp..<dp+dw,with:be(ms,dw))
         // Preserve original media timing and sample tables, discard movie-level edits.
         var contents = atom("tkhd",tkData)
-        contents.append(try read(h,md,payload:false))
+        // Rebuild with exactly one canonical, self-contained data reference.
+        let local = atom("url ",be(1))
+        let dinf = atom("dinf",atom("dref",be(0)+be(1)+local))
+        var minf = try read(h,mediaHeader,payload:false)
+        minf.append(dinf)
+        minf.append(try read(h,sampleTable,payload:false))
+        let mdia = atom("mdhd",mh)+atom("hdlr",hd)+atom("minf",minf)
+        contents.append(atom("mdia",mdia))
         return Track(id:id,handler:handler,codec:codec,sampleCount:sampleCount,seconds:seconds,durationMS:ms,bytes:atom("trak",contents),ranges:ranges)
     }
     static func inspect(_ source: URL,_ scan: Scan) throws -> Analysis {
@@ -199,7 +224,22 @@ enum OrphanTrackRecovery {
         for b in candidates {
             do {
                 guard let v = try BinaryForensics.box(h,at:b.offset,end:m.offset,allowed:["trak"]),v.size == b.size else {throw fail("轨道边界不一致")}
-                let t = try parse(h,v,m)
+                let t: Track
+                do { t = try parse(h,v,m) }
+                catch {
+                    var tags: [String] = []
+                    for (tag,skip) in [("hdlr",8),("stsd",12)] {
+                        for box in scan.plausible[tag] ?? [] where box.offset >= b.offset && box.end <= b.end {
+                            guard box.size >= box.header+UInt64(skip)+4 else {continue}
+                            let code = try BinaryForensics.read(h,at:box.offset+box.header+UInt64(skip),count:4)
+                            if code.count == 4 && code.allSatisfy({$0 >= 32 && $0 <= 126}) {
+                                tags.append(tag+"="+String(decoding:code,as:UTF8.self))
+                            }
+                        }
+                    }
+                    if !tags.isEmpty {rejected.append("  未验证的轨道标记："+tags.joined(separator:"，"))}
+                    throw error
+                }
                 try must(!tracks.contains(where:{$0.id == t.id}),"重复轨道 ID")
                 try must(ranges.count+t.ranges.count <= 500_000,"总 chunk 数超限")
                 let merged = (ranges+t.ranges).sorted{$0.lowerBound < $1.lowerBound}
@@ -208,7 +248,16 @@ enum OrphanTrackRecovery {
             } catch { rejected.append("  拒绝 trak @ \(b.offset)：\(error.localizedDescription)") }
         }
         if candidates.isEmpty {rejected.append("未找到 mdat 前方的完整 trak 候选。")}
-        return Analysis(media:m,tracks:tracks,rejected:rejected)
+        var split: SplitIndex?
+        var notes: [String] = []
+        if tracks.count == 1, tracks[0].handler == "soun", candidates.count == 1,
+           let audioBox = candidates.first, (scan.plausible["moov"] ?? []).isEmpty,
+           (scan.plausible["moof"] ?? []).isEmpty {
+            do {
+                split = try splitIndex(h,scan,m,audioBox,tracks[0],&notes)
+            } catch { notes.append("分块重建停止：\(error.localizedDescription)") }
+        }
+        return Analysis(media:m,tracks:tracks,rejected:rejected,split:split,diagnostics:notes)
     }
     static func movie(_ tracks: [Track]) -> Data {
         var v = Data(repeating:0,count:12)
@@ -222,7 +271,8 @@ enum OrphanTrackRecovery {
     }
     static func restore(_ source: URL,_ analysis: Analysis,destination: URL) throws {
         let tracks = analysis.tracks, media = analysis.media
-        try must(tracks.contains(where:{$0.handler == "vide"}),"没有可信视频轨道；不生成伪修复文件")
+        try must(tracks.contains(where:{$0.handler == "vide"}) || analysis.split != nil,
+                 "没有可信视频轨道；不生成伪修复文件")
         let h = try FileHandle(forReadingFrom:source); defer {try? h.close()}
         try must(try h.seekToEnd() == media.end,"媒体范围已变化")
         let fd = open(destination.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600)

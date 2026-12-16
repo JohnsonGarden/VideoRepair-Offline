@@ -28,7 +28,7 @@ struct ContentView: View {
                 Image(systemName: "film").font(.system(size: 38))
                 VStack(alignment: .leading) {
                     Text("VideoRepair Offline").font(.largeTitle.bold())
-                    Text("v0.3.0 · 本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
+                    Text("v0.4.0 · 本地修复 · 原件保护 · 禁止覆盖").foregroundStyle(.secondary)
                 }; Spacer()
             }
             GroupBox("修复设置") {
